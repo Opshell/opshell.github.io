@@ -1,10 +1,12 @@
 <script setup lang="ts">
     import type { BarRow, BarSeries } from '../charts/BarChart.vue';
+    import type { VoteKey } from '../jevUsage';
     import type { Dist, UsageReport } from '../schemas/admin.schema';
     import { computed, onMounted, ref } from 'vue';
     import { adminApi } from '../api';
     import BarChart from '../charts/BarChart.vue';
     import { FEATURE_LABELS, FEATURE_ORDER, formatDateTime, formatInt, formatMs, formatPercent, formatUsd } from '../format';
+    import { formatAgreeRate, jevHasActivity, pYesRows, voteSegments } from '../jevUsage';
     import { errorMessage, useAdminCall } from '../useAdminCall';
     import { useCostCalibration } from '../useCostCalibration';
     import AdminActions from './AdminActions.vue';
@@ -49,9 +51,29 @@
     const jev = computed(() => report.value?.jev ?? null);
     /** 有問過 JEV 的日子（舊到新跟後端一樣）：開關沒開時整段期間都是 0，不列一整排空白 */
     const jevDays = computed(() => (report.value?.daily ?? []).filter(day => day.jevCalls > 0));
-    const P_YES_LABELS = ['0～0.1', '0.1～0.2', '0.2～0.3', '0.3～0.4', '0.4～0.5', '0.5～0.6', '0.6～0.7', '0.7～0.8', '0.8～0.9', '0.9～1'];
-    const pYesRows = computed<BarRow[]>(() => (jev.value?.pYesBuckets ?? []).map((count, i) => ({ label: P_YES_LABELS[i] ?? `${i}`, values: { count } })));
+    const jevActive = computed(() => !!jev.value && jevHasActivity(jev.value));
+    /** 舊後端（12-01 以前）沒有分群：只畫最上層那張，那時它就是推播分類一群 */
+    const classifyRows = computed<BarRow[]>(() => pYesRows(jev.value?.pYesBuckets ?? []));
+    /** 兩群各畫一張、不加總：一群是規則判成要記的、一群是判成不記的，門檻要各自定（#943） */
+    const sources = computed(() => {
+        const by = jev.value?.bySource;
+        if (!by) return [];
+        return [
+            { key: 'classify', label: '推播分類', stats: by.classify, color: 'var(--dd-series-1)' },
+            { key: 'shadow', label: '規則擋掉的通知', stats: by.notificationShadow, color: 'var(--dd-series-1)' }
+        ].map(({ color, ...source }) => ({ ...source, rows: pYesRows(source.stats.pYesBuckets), series: [{ key: 'count', label: '次數', color }] }));
+    });
     const pYesSeries: BarSeries[] = [{ key: 'count', label: '次數', color: 'var(--dd-series-1)' }];
+
+    // 兩票比對（#942）：之後決定要不要讓 JEV 參與判斷就看這塊，放在 JEV 那張最上面
+    const votes = computed(() => jev.value?.votes ?? null);
+    // 一致是基準用中性灰，眼睛先落在兩種分歧；分布那兩張用藍，同一張卡裡不讓一個顏色有兩種意思
+    const VOTE_STYLE: Record<VoteKey, { label: string; color: string }> = {
+        agree: { label: '一致', color: 'var(--vp-c-text-3)' },
+        jevYesGeminiNo: { label: 'JEV 是・Gemini 否', color: 'var(--dd-series-3)' },
+        jevNoGeminiYes: { label: 'JEV 否・Gemini 是', color: 'var(--dd-series-2)' }
+    };
+    const segments = computed(() => (votes.value ? voteSegments(votes.value).map(seg => ({ ...seg, ...VOTE_STYLE[seg.key] })) : []));
     // #endregion
 
     const tiles = computed(() => {
@@ -227,15 +249,44 @@
                 </table>
             </div>
 
-            <!-- #region [P] JEV 影子（#918）：TypeSafe AI 的花費，跟 Gemini 分開列 -->
+            <!-- #region [P] JEV 影子（#918、#942、#943）：TypeSafe AI 的花費，跟 Gemini 分開列 -->
             <template v-if="jev">
                 <h2 class="dd-usage__title">JEV 影子</h2>
                 <p class="dd-usage__desc">
-                    推播分類判成「交易憑據：無」時，另外問 TypeSafe AI 的 JEV「這是不是一筆已經發生的交易」，只記答案、不影響分類。
-                    花費是 TypeSafe 的、照輸入 token 估（每百萬 {{ formatUsd(jev.inputPricePerMillionUsd) }}），寫美元；<strong>不含在上面任何 Gemini 的成本裡</strong>。不含測試裝置。
+                    推播分類判成「交易憑據：無」、或規則判成不記但有金額的通知，另外問 TypeSafe AI 的 JEV「這是不是一筆已經發生的交易」，只記答案、不影響分類。
+                    花費照輸入 token 估（每百萬 {{ formatUsd(jev.inputPricePerMillionUsd) }}），寫美元；<strong>不含在上面任何 Gemini 的成本裡</strong>。不含測試裝置。
                 </p>
-                <p v-if="!jev.calls" class="dd-usage__desc">這段期間沒有問過 JEV（後端開關 <code>JEV_SHADOW_ACTIVE</code> 沒開，或沒有判成「憑據：無」的推播）。</p>
+                <p v-if="!jevActive" class="dd-usage__desc">這段期間沒有問過 JEV（後端開關 <code>JEV_SHADOW_ACTIVE</code> 沒開，或沒有要問的通知）。</p>
                 <template v-else>
+                    <!-- 兩票比對（#942）：要不要讓 JEV 參與判斷看這塊。分歧分兩邊列，切換時看的是這兩格 -->
+                    <div v-if="votes" class="dd-usage__votes">
+                        <!-- 後端算法（api.md 第 8 節 usage）：P(是) ≥ 0.5 算「是」，同一則重複出現照次數各算一票 -->
+                        <div class="rate" title="JEV 以 P(是) ≥ 0.5 當「是」；同一則通知重複出現，照出現次數各算一票（含快取命中）">
+                            <p class="value">{{ votes.both ? formatAgreeRate(votes.agreeRate) : '—' }}</p>
+                            <p class="label">與 Gemini 一致・兩票 {{ formatInt(votes.both) }} 則</p>
+                        </div>
+                        <ul class="split">
+                            <li v-for="seg in segments.slice(1)" :key="seg.key">
+                                <span class="swatch" :style="{ background: seg.color }" aria-hidden="true" />
+                                <span class="name">{{ seg.label }}</span>
+                                <strong class="count">{{ formatInt(seg.count) }}</strong>
+                            </li>
+                        </ul>
+                        <div
+                            v-if="votes.both"
+                            class="bar"
+                            role="img"
+                            :aria-label="segments.map(seg => `${seg.label} ${seg.count}`).join('，')"
+                        >
+                            <span
+                                v-for="seg in segments.filter(item => item.count)"
+                                :key="seg.key"
+                                :style="{ flexGrow: seg.share * 1000, background: seg.color }"
+                                :title="`${seg.label} ${formatInt(seg.count)}`"
+                            />
+                        </div>
+                    </div>
+
                     <div class="dd-usage__scroll dd-table-scroll">
                         <table class="dd-table dd-table--static">
                             <thead>
@@ -245,6 +296,7 @@
                                     <th scope="col" class="num">成功</th>
                                     <th scope="col" class="num">錯誤</th>
                                     <th scope="col" class="num" title="可能收了錢、拿不到 token 數的：還沒回、背景沒補上，或送出後逾時、斷線">late</th>
+                                    <th v-if="jev.cacheHits !== null" scope="col" class="num" title="14 天內同一則通知用快取的答案：不算呼叫、不花錢">快取命中</th>
                                     <th scope="col" class="num">輸入 token</th>
                                     <th scope="col" class="num">延遲 P50／P95</th>
                                     <th scope="col" class="num">花費</th>
@@ -258,6 +310,7 @@
                                     <td class="num">{{ formatInt(jev.ok) }}</td>
                                     <td class="num">{{ formatInt(jev.errors) }}</td>
                                     <td class="num">{{ formatInt(jev.late) }}</td>
+                                    <td v-if="jev.cacheHits !== null" class="num">{{ formatInt(jev.cacheHits) }}<span class="sub">{{ formatPercent(jev.cacheHitRate ?? 0) }}</span></td>
                                     <td class="num">{{ formatInt(jev.inputTokens) }}</td>
                                     <td class="num">{{ formatMs(jev.latencyMs.p50) }}／{{ formatMs(jev.latencyMs.p95) }}</td>
                                     <td class="num key">{{ formatUsd(jev.costUsd) }}</td>
@@ -267,36 +320,48 @@
                         </table>
                     </div>
 
-                    <h3 class="dd-usage__subtitle">逐日：Gemini 與 JEV</h3>
-                    <p class="dd-usage__desc">只列有問 JEV 的日子。Gemini 成本{{ costNote }}；JEV 是美元估算，兩欄不相加。</p>
-                    <div class="dd-usage__scroll dd-table-scroll">
-                        <table class="dd-table dd-table--static">
-                            <thead>
-                                <tr>
-                                    <th scope="col">日期</th>
-                                    <th scope="col" class="num">AI 請求</th>
-                                    <th scope="col" class="num">Gemini 成本</th>
-                                    <th scope="col" class="num">JEV 次數</th>
-                                    <th scope="col" class="num">JEV 輸入 token</th>
-                                    <th scope="col" class="num">JEV 花費</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr v-for="day in jevDays" :key="day.date">
-                                    <th scope="row">{{ day.date }}</th>
-                                    <td class="num">{{ formatInt(day.requests) }}</td>
-                                    <td class="num">{{ formatCost(day.costUsd) }}</td>
-                                    <td class="num">{{ formatInt(day.jevCalls) }}</td>
-                                    <td class="num">{{ formatInt(day.jevInputTokens) }}</td>
-                                    <td class="num">{{ formatUsd(day.jevCostUsd) }}</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-
                     <h3 class="dd-usage__subtitle">P(是) 的分布</h3>
-                    <p class="dd-usage__desc">成功而且有答的那幾次，JEV 說「是交易」的機率落在哪一格。之後定門檻看這張：兩端越集中，越好切。</p>
-                    <BarChart :rows="pYesRows" :series="pYesSeries" unit=" 次" />
+                    <p class="dd-usage__desc">JEV 說「是交易」的機率落在哪一格，含快取命中。定門檻看這張：兩端越集中，越好切。</p>
+                    <!-- 兩群各一張、不加總（#943）：規則判成要記的與判成不記的，門檻各自定 -->
+                    <div v-if="sources.length" class="dd-usage__pair">
+                        <section v-for="source in sources" :key="source.key">
+                            <h4>
+                                {{ source.label }}
+                                <span class="meta">問 {{ formatInt(source.stats.calls) }}・快取 {{ formatInt(source.stats.cacheHits) }}</span>
+                            </h4>
+                            <BarChart :rows="source.rows" :series="source.series" unit=" 次" />
+                        </section>
+                    </div>
+                    <BarChart v-else :rows="classifyRows" :series="pYesSeries" unit=" 次" />
+
+                    <template v-if="jevDays.length">
+                        <h3 class="dd-usage__subtitle">逐日：Gemini 與 JEV</h3>
+                        <p class="dd-usage__desc">只列有問 JEV 的日子。Gemini 成本{{ costNote }}；JEV 是美元估算，兩欄不相加。</p>
+                        <div class="dd-usage__scroll dd-table-scroll">
+                            <table class="dd-table dd-table--static">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">日期</th>
+                                        <th scope="col" class="num">AI 請求</th>
+                                        <th scope="col" class="num">Gemini 成本</th>
+                                        <th scope="col" class="num">JEV 次數</th>
+                                        <th scope="col" class="num">JEV 輸入 token</th>
+                                        <th scope="col" class="num">JEV 花費</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="day in jevDays" :key="day.date">
+                                        <th scope="row">{{ day.date }}</th>
+                                        <td class="num">{{ formatInt(day.requests) }}</td>
+                                        <td class="num">{{ formatCost(day.costUsd) }}</td>
+                                        <td class="num">{{ formatInt(day.jevCalls) }}</td>
+                                        <td class="num">{{ formatInt(day.jevInputTokens) }}</td>
+                                        <td class="num">{{ formatUsd(day.jevCostUsd) }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
                 </template>
             </template>
             <!-- #endregion -->
@@ -412,6 +477,82 @@
             font-size: var(--font-size-xs);
             font-weight: 400;
         }
+
+        // 兩票比對：大數字是一致率，旁邊兩格分歧，底下一條三段比例。顏色與條上的段一一對應，不另寫圖例
+        &__votes {
+            display: grid;
+            grid-template-columns: auto 1fr;
+            gap: 12px 24px;
+            align-items: center;
+            padding: 16px;
+            border: 1px solid var(--vp-c-divider);
+            border-radius: 12px;
+            margin: 12px 0 16px;
+
+            .rate .value {
+                font-size: var(--font-size-xxl);
+                font-weight: 700;
+                line-height: 1.2;
+            }
+            .rate .label {
+                color: var(--vp-c-text-2);
+                font-size: var(--font-size-s);
+            }
+            .split {
+                @include setFlex(flex-start, center, 8px 20px);
+                flex-wrap: wrap;
+                padding: 0;
+                margin: 0;
+                list-style: none;
+
+                li {
+                    @include setFlex(flex-start, center, 8px);
+                }
+            }
+            .swatch {
+                @include setSize(10px, 10px);
+                border-radius: 2px;
+            }
+            .name {
+                color: var(--vp-c-text-2);
+                font-size: var(--font-size-s);
+            }
+            .count {
+                font-size: var(--font-size-l);
+                font-variant-numeric: tabular-nums;
+            }
+            .bar {
+                @include setFlex(flex-start, stretch, 2px);
+                grid-column: 1 / -1;
+                height: 10px;
+
+                span {
+                    flex-basis: 0;
+                    border-radius: 2px;
+                }
+            }
+            @include setRWD(640px) {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        // P(是) 兩群並排；窄螢幕上下疊
+        &__pair {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 24px;
+
+            h4 {
+                @include setFlex(space-between, baseline, 8px);
+                margin: 0 0 8px;
+                font-size: var(--font-size-s);
+            }
+            .meta {
+                color: var(--vp-c-text-3);
+                font-size: var(--font-size-xs);
+                font-weight: 400;
+            }
+        }
         &__notes {
             padding-left: 18px;
             margin-top: 24px;
@@ -428,6 +569,13 @@
             }
             tbody th { font-weight: 600; }
             .key { font-weight: 700; }
+
+            // 數字後面跟著比例，字小一級、淡一點
+            .sub {
+                margin-left: 6px;
+                color: var(--vp-c-text-3);
+                font-size: var(--font-size-xs);
+            }
         }
     }
 </style>

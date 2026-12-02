@@ -496,6 +496,25 @@ const TestUsageRawSchema = z.object({
     daily: nullableList(z.object({ date: z.string(), requests: z.number(), cost_usd: z.number(), canceled_cost_est_usd: z.number(), jev_cost_usd: missingAsZero }))
 });
 
+/** JEV 影子的一群來源：classify 是推播分類的影子（#918），notification_shadow 是規則擋掉的通知（#941） */
+const JevSourceRawSchema = z.object({
+    calls: z.number(),
+    cache_hits: z.number(),
+    p_yes_buckets: nullableList(z.number())
+});
+
+/**
+ * 同一則分類 JEV 與 Gemini 兩票的比對（usage-analytics.md「JEV 影子」votes，#942）：JEV 以 P(是) ≥ 0.5 當「是」，
+ * 含快取命中、照出現次數加權。both = agree + 兩種分歧
+ */
+const JevVotesRawSchema = z.object({
+    both: z.number(),
+    agree: z.number(),
+    agree_rate: z.number(),
+    jev_yes_gemini_no: z.number(),
+    jev_no_gemini_yes: z.number()
+});
+
 /**
  * TypeSafe AI 的 JEV 影子（api.md 第 3 節「JEV 影子」、usage-analytics.md「JEV 影子」，#918）：不含測試裝置，
  * 任何 cost_usd 都不含它。late 是可能收了錢、拿不到 token 數的，估計值在 late_cost_est_usd、也不含在 cost_usd 裡
@@ -511,8 +530,15 @@ const JevStatsRawSchema = z.object({
     cost_usd: z.number(),
     late_cost_est_usd: z.number(),
     latency_ms: DistSchema,
-    /** P(是) 落在 [0,0.1)…[0.9,1] 各幾次，固定十格 */
-    p_yes_buckets: nullableList(z.number())
+    /** P(是) 落在 [0,0.1)…[0.9,1] 各幾次，固定十格。2026-12-01 起只放推播分類那群（含快取命中），規則擋掉的在 by_source */
+    p_yes_buckets: nullableList(z.number()),
+    // 以下 2026-12-01 起才有（#942、#943）。舊後端整個不送，轉成 null 讓畫面分得出「還不會算」與「算了是 0」
+    /** 快取命中、沒問 JEV 的次數，不算進 calls 與花費；rate = cache_hits / (cache_hits + calls) */
+    cache_hits: z.number().nullish().transform(v => v ?? null),
+    cache_hit_rate: z.number().nullish().transform(v => v ?? null),
+    /** 兩群的分布門檻要各自看，不能加總 */
+    by_source: z.object({ classify: JevSourceRawSchema, notification_shadow: JevSourceRawSchema }).nullish().transform(v => v ?? null),
+    votes: JevVotesRawSchema.nullish().transform(v => v ?? null)
 });
 
 const EMPTY_TEST_USAGE: z.input<typeof TestUsageRawSchema> = { devices: 0, requests: 0, gemini_calls: 0, cost_usd: 0, canceled_cost_est_usd: 0, jev_calls: 0, jev_cost_usd: 0, models: [], daily: [] };
@@ -584,6 +610,8 @@ export type FeatureStats = UsageReport['features'][number];
 export type UsageDay = UsageReport['daily'][number];
 export type DayModel = UsageReport['dailyModels'][number];
 export type JevStats = NonNullable<UsageReport['jev']>;
+export type JevVotes = NonNullable<JevStats['votes']>;
+export type JevSource = NonNullable<JevStats['bySource']>['classify'];
 
 // #endregion
 
