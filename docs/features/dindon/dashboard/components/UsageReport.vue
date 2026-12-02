@@ -60,17 +60,18 @@
         if (!by) return [];
         return [
             { key: 'classify', label: '推播分類', stats: by.classify, color: 'var(--dd-series-1)' },
-            { key: 'shadow', label: '規則擋掉的通知', stats: by.notificationShadow, color: 'var(--dd-series-2)' }
+            { key: 'shadow', label: '規則擋掉的通知', stats: by.notificationShadow, color: 'var(--dd-series-1)' }
         ].map(({ color, ...source }) => ({ ...source, rows: pYesRows(source.stats.pYesBuckets), series: [{ key: 'count', label: '次數', color }] }));
     });
     const pYesSeries: BarSeries[] = [{ key: 'count', label: '次數', color: 'var(--dd-series-1)' }];
 
     // 兩票比對（#942）：之後決定要不要讓 JEV 參與判斷就看這塊，放在 JEV 那張最上面
     const votes = computed(() => jev.value?.votes ?? null);
+    // 一致是基準用中性灰，眼睛先落在兩種分歧；分布那兩張用藍，同一張卡裡不讓一個顏色有兩種意思
     const VOTE_STYLE: Record<VoteKey, { label: string; color: string }> = {
-        agree: { label: '一致', color: 'var(--dd-series-2)' },
+        agree: { label: '一致', color: 'var(--vp-c-text-3)' },
         jevYesGeminiNo: { label: 'JEV 是・Gemini 否', color: 'var(--dd-series-3)' },
-        jevNoGeminiYes: { label: 'JEV 否・Gemini 是', color: 'var(--dd-series-1)' }
+        jevNoGeminiYes: { label: 'JEV 否・Gemini 是', color: 'var(--dd-series-2)' }
     };
     const segments = computed(() => (votes.value ? voteSegments(votes.value).map(seg => ({ ...seg, ...VOTE_STYLE[seg.key] })) : []));
     // #endregion
@@ -86,10 +87,6 @@
             // 舊後端沒有 jev 就不放這張；JEV 分開一張，不跟 Gemini 加總（幣別也不同：JEV 不在 Google 帳單上）
             ...(r.jev
                 ? [{ label: 'JEV 影子花費（另計）', value: formatUsd(r.jev.costUsd), usd: true, hint: `TypeSafe AI，問了 ${formatInt(r.jev.calls)} 次\n不含在 Gemini 成本裡${r.jev.late ? `\n另有 ${formatInt(r.jev.late)} 次 late，估 ${formatUsd(r.jev.lateCostEstUsd)}` : ''}` }]
-                : []),
-            // 一致率是 JEV 能不能參與判斷的主要依據，最上面也放一張；分歧的細節在下面 JEV 那張
-            ...(r.jev?.votes?.both
-                ? [{ label: 'JEV 與 Gemini 一致', value: formatAgreeRate(r.jev.votes.agreeRate), hint: `兩票都有的 ${formatInt(r.jev.votes.both)} 則` }]
                 : []),
             { label: 'Beta 免扣點', value: formatInt(sum(f => f.quotaWaived)), hint: '原本會扣的請求數' },
             { label: '撞到付費牆', value: formatInt(r.devices.devicesHitQuota), hint: '台裝置' },
@@ -263,7 +260,8 @@
                 <template v-else>
                     <!-- 兩票比對（#942）：要不要讓 JEV 參與判斷看這塊。分歧分兩邊列，切換時看的是這兩格 -->
                     <div v-if="votes" class="dd-usage__votes">
-                        <div class="rate">
+                        <!-- 後端算法（api.md 第 8 節 usage）：P(是) ≥ 0.5 算「是」，同一則重複出現照次數各算一票 -->
+                        <div class="rate" title="JEV 以 P(是) ≥ 0.5 當「是」；同一則通知重複出現，照出現次數各算一票（含快取命中）">
                             <p class="value">{{ votes.both ? formatAgreeRate(votes.agreeRate) : '—' }}</p>
                             <p class="label">與 Gemini 一致・兩票 {{ formatInt(votes.both) }} 則</p>
                         </div>
