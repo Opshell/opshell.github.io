@@ -195,6 +195,36 @@ describe('用量報表', () => {
         expect(report.daily[0]).toMatchObject({ costUsd: 0.01, jevCalls: 4, jevInputTokens: 1800, jevCostUsd: 0.0000756 });
         expect(report.test).toMatchObject({ jevCalls: 3, jevCostUsd: 0.00005 });
         expect(report.test.daily[0].jevCostUsd).toBe(0.00005);
+        // 12-01 以前的後端沒有快取、分群與兩票比對：轉成 null，畫面就不放那幾塊（#961）
+        expect(report.jev).toMatchObject({ cacheHits: null, cacheHitRate: null, bySource: null, votes: null });
+    });
+
+    it('2026-12-01 起的 JEV：快取、兩群分布、兩票比對轉成 camelCase（#942、#943）', () => {
+        const source = (calls: number, cacheHits: number) => ({ calls, cache_hits: cacheHits, p_yes_buckets: [1, 0, 0, 0, 0, 0, 0, 0, 0, 2] });
+        const report = GetUsageReportParser.parse({
+            ...usageReport,
+            jev: {
+                model: 'jev-1.13.0',
+                input_price_per_million_usd: 0.042,
+                calls: 120,
+                ok: 117,
+                errors: 1,
+                late: 2,
+                input_tokens: 52000,
+                cost_usd: 0.0022,
+                late_cost_est_usd: 0.00004,
+                latency_ms: { avg: 230, p50: 210, p90: 380, p95: 450, max: 900 },
+                p_yes_buckets: [70, 3, 1, 0, 2, 1, 2, 3, 5, 30],
+                votes: { both: 110, agree: 101, agree_rate: 0.918, jev_yes_gemini_no: 3, jev_no_gemini_yes: 6 },
+                cache_hits: 40,
+                cache_hit_rate: 0.25,
+                by_source: { classify: source(80, 37), notification_shadow: { ...source(40, 3), p_yes_buckets: null } }
+            }
+        });
+        expect(report.jev).toMatchObject({ cacheHits: 40, cacheHitRate: 0.25 });
+        expect(report.jev?.votes).toEqual({ both: 110, agree: 101, agreeRate: 0.918, jevYesGeminiNo: 3, jevNoGeminiYes: 6 });
+        expect(report.jev?.bySource?.classify).toMatchObject({ calls: 80, cacheHits: 37 });
+        expect(report.jev?.bySource?.notificationShadow).toEqual({ calls: 40, cacheHits: 3, pYesBuckets: [] });
     });
 });
 
