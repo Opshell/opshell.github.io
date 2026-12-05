@@ -20,7 +20,7 @@
         territoriesError?: string;
     }
     const props = withDefaults(defineProps<Props>(), { territoriesError: '' });
-    const emit = defineEmits<{ changed: [] }>();
+    const emit = defineEmits<{ 'changed': []; 'territory-updated': [territory: AdminTerritory] }>();
     const call = useAdminCall();
 
     const busy = ref(false);
@@ -176,6 +176,7 @@
                 :disabled="busy"
                 :none-label="noneLabel"
                 @edited="edited"
+                @territory-updated="emit('territory-updated', $event)"
             />
             <p class="dd-detail__muted">
                 署名照回報送出時間最早的那位（已經有開拓者的，這則更早送出才換人）。
