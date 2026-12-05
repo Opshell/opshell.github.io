@@ -32,7 +32,8 @@
         {
             value: 'link' as const,
             title: '只解除 Google 綁定',
-            text: '清除伺服器上的 email、帳號識別碼與 Google 大頭貼。方案、額度、暱稱、徽章與活動紀錄都留著，App 照常使用。',
+            // 1.1.0 起好友與群組帳冊要綁定才能用，解除綁定會一起離開（政策第 4、6 節，Flowsker #1001）
+            text: '清除伺服器上的 email、帳號識別碼與 Google 大頭貼，並離開所有好友與群組帳冊：好友與邀請刪掉、你自己建的帳冊整本刪掉、在別人帳冊裡的成員資格拿掉（你手機上已經收到的帳留著）。方案、額度、暱稱、徽章與活動紀錄都留著，App 照常使用。',
             // 解除綁定會收回投的票（api.md 第 16 節 scope=link，#765）：票要綁著 Google 帳號才算數。
             // scope=link 跟 App 的解除綁定同一支，1.0.1 起留帳號雜湊、換手機登入會搬過去（政策第 4 節，Flowsker #777、#923）
             note: '你在 App 裡投的新功能票會收回。之後在別台用同一個 Google 帳號登入，這台的方案與紀錄會搬過去、這台變成一台新的裝置（這台還有生效中的訂閱時先不搬）；為此伺服器留一串無法還原的帳號雜湊，刪除整個帳戶或寫信要求清除時才清掉。之後想綁回來隨時可以。'
@@ -41,7 +42,7 @@
             value: 'account' as const,
             title: '刪除伺服器上的帳戶資料',
             text: '上面那些全部清除，另外停用這台裝置：之後不能再使用需要連線的 AI 功能。有在續訂的訂閱，會幫你向 Google 取消之後的扣款（已經付的那一期不退）。',
-            note: '手機裡的帳本不受影響，要一起刪請用 App 的「資料與備份 → 刪除所有資料」。'
+            note: '手機裡的帳本不受影響，要一起刪請用 App 的「資料與備份 → 一鍵全清」。'
         }
     ];
     const chosen = computed(() => scopes.find(item => item.value === scope.value)!);
@@ -149,7 +150,7 @@
                     </p>
                     <p v-else>
                         已經清除伺服器上跟你有關的資料，並停用那 {{ done.devices }} 台裝置。
-                        手機裡的帳本不受影響，要一起刪請用 App 的「資料與備份 → 刪除所有資料」。
+                        手機裡的帳本不受影響，要一起刪請用 App 的「資料與備份 → 一鍵全清」。
                     </p>
                     <div v-if="done.subscriptionCancelFailed" class="dd-account__alert" role="alert">
                         <h4>{{ subscriptionCancelFailed.title }}</h4>
