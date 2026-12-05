@@ -120,7 +120,7 @@ describe('成員的欄位（api.md 29.4）', () => {
     });
 
     it('建議值扣掉這塊已經有的', () => {
-        expect(unusedSuggestions([member()]).map(s => s.code)).toEqual(['transfer', 'income', 'credit_card', 'top_up', 'auto_debit']);
+        expect(unusedSuggestions([member()]).map(s => s.code)).toEqual(['transfer', 'income', 'credit_card', 'top_up', 'auto_debit', 'ad', 'other']);
     });
 
     it('已緝拿的領地加通緝中的成員會翻回通緝中，先提醒', () => {

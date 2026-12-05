@@ -387,7 +387,7 @@
                 <!-- #endregion -->
 
                 <main ref="contentEl" class="dd-admin__content">
-                    <div class="dd-admin__page" :class="{ 'dd-admin__page--wide': tab === 'api' }">
+                    <div class="dd-admin__page">
                         <component :is="PANELS[tab]" :key="`${tab}:${panelKey}`" @navigate="selectTab" />
                     </div>
                 </main>
@@ -498,12 +498,9 @@
             overscroll-behavior: contain;
         }
         &__page {
+            // 不設上限：大螢幕上表格與回報詳情（兩欄）都要吃得到多出來的寬度（#1033，原本卡 1280px）
             container: dd-page / inline-size;
-            max-width: 1280px;
             padding-top: 24px;
-
-            // API 控制台左右兩欄加上說明與試打並排，要整個寬度
-            &--wide { max-width: none; }
         }
 
         // #endregion

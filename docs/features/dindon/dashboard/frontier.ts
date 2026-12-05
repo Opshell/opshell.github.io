@@ -132,14 +132,17 @@ export const MEMBER_NAME_MAX = 20;
 /** 後端 memberCodePattern：code 建了不能改（App 拿它挑圖示），只收穩定、好當檔名的字元 */
 export const MEMBER_CODE_PATTERN = /^[a-z0-9_]{1,30}$/;
 
-/** 29.2 的建議值；後台也可以自訂別的，App 不認得的用通用圖示 */
+/** 29.2 的建議值加兩個自訂的；後台也可以自訂別的，App 不認得的用通用圖示 */
 export const SUGGESTED_MEMBERS: readonly { code: string; name: string }[] = [
     { code: 'transfer', name: '轉帳' },
     { code: 'income', name: '入帳' },
     { code: 'credit_card', name: '信用卡' },
     { code: 'top_up', name: '儲值' },
     { code: 'auto_debit', name: '自動扣款' },
-    { code: 'payment', name: '付款' }
+    { code: 'payment', name: '付款' },
+    // 以下兩個 29.2 沒列，後台自訂（使用者 12-05，#1033）；App 不認得的 code 用通用圖示
+    { code: 'ad', name: '廣告' },
+    { code: 'other', name: '其他' }
 ];
 
 /** 這塊還沒用到的建議值：同一塊領地 code 不能重複（409） */

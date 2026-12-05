@@ -85,6 +85,19 @@
         else if (prev === null) panel.show();
     });
     const closeDetail = () => panel.hide(() => (selectedId.value = null));
+
+    // 詳情兩欄（#1033）：內容區 1600px 以上自動兩欄；MacBook 這種寬度（960～1600）按頁首的鈕切，列表跟著壓窄。
+    // 記在這台瀏覽器，只是個人偏好，讀不到就當一欄
+    const TWO_COLUMN_KEY = 'dd-feedback-two-column';
+    const twoColumn = ref(false);
+    function toggleTwoColumn() {
+        twoColumn.value = !twoColumn.value;
+        try {
+            localStorage.setItem(TWO_COLUMN_KEY, twoColumn.value ? '1' : '0');
+        } catch {
+            // 存不了就只在這次有效
+        }
+    }
     const detail = ref<FeedbackReport | null>(null);
     /** blob 也留著：一鍵下載時直接拿來包，不用再打一次 API */
     const shots = ref<{ position: number; url: string; blob: Blob }[]>([]);
@@ -476,6 +489,10 @@
     // #endregion
 
     /** 賞金卡按完：後端可能順手採計了這則、署名也重算了，重抓這一則、統計、問題清單與領地 */
+    /** 選類型時當場加了成員（BountyTargetPicker）：拿後端回的那一塊換掉，不用整份重抓 */
+    function replaceTerritory(territory: AdminTerritory) {
+        territories.value = territories.value.map(t => (t.id === territory.id ? territory : t));
+    }
     const refreshDetail = () => mutate(token => adminApi.getFeedback(token, selectedId.value!), '已更新拓荒季賞金').then(loadTerritories);
     /** 正在看的這一則掛在哪個問題上（模板裡的箭頭函式拿不到 detail 非 null 的收窄，所以算在這） */
     const detailIssueTitle = computed(() => {
@@ -627,7 +644,14 @@
     });
     // #endregion
 
-    onMounted(() => load(1));
+    onMounted(() => {
+        try {
+            twoColumn.value = localStorage.getItem(TWO_COLUMN_KEY) === '1';
+        } catch {
+            twoColumn.value = false;
+        }
+        load(1);
+    });
 </script>
 
 <template>
@@ -770,7 +794,7 @@
 
         <FeedbackTriage v-if="triage" :issues="issues" :kind="kind" @close="closeTriage" @issues-changed="reloadIssues" />
 
-        <div v-else class="dd-devices__layout" :class="{ 'has-detail': selectedId !== null }">
+        <div v-else class="dd-devices__layout" :class="{ 'has-detail': selectedId !== null, 'is-two-column': twoColumn }">
             <div class="dd-devices__table-wrap">
                 <div class="dd-table-scroll">
                     <table class="dd-table dd-feedback__table">
@@ -933,209 +957,227 @@
             <aside v-if="selectedId !== null" class="dd-detail t-panel-slide" :data-open="panel.open.value" aria-label="回報內容">
                 <header class="dd-detail__header">
                     <h2>回報 #{{ selectedId }}</h2>
+                    <button
+                        type="button"
+                        class="dd-admin__btn dd-admin__btn--ghost dd-feedback__columns"
+                        :aria-pressed="twoColumn"
+                        :title="twoColumn ? '詳情改回一欄，列表放寬' : '詳情排成兩欄，列表壓窄'"
+                        @click="toggleTwoColumn"
+                    >
+                        {{ twoColumn ? '一欄' : '兩欄' }}
+                    </button>
                     <button type="button" class="dd-detail__close" aria-label="關閉" @click="closeDetail">✕</button>
                 </header>
 
                 <p v-if="!detail" class="dd-detail__muted t-shimmer" data-text="載入中…">載入中…</p>
                 <template v-else>
-                    <dl class="dd-detail__info">
-                        <div v-if="detail.reporterName !== null"><dt>回報者</dt><dd>{{ detail.reporterName }}（沒有綁定裝置）</dd></div>
-                        <div v-else><dt>裝置</dt><dd>{{ detail.deviceName || '未命名' }}（#{{ detail.deviceId }}）</dd></div>
-                        <div><dt>類型</dt><dd>{{ KIND_LABELS[detail.kind] ?? detail.kind }}{{ isMissedNotification(detail) ? '（漏抓的通知）' : '' }}</dd></div>
-                        <div><dt>App 版本</dt><dd>{{ detail.appVersion || '—' }}</dd></div>
-                        <div><dt>手機</dt><dd>{{ detail.deviceModel || '—' }}（Android {{ detail.androidVersion || '?' }}）</dd></div>
-                        <div><dt>送出</dt><dd>{{ formatDateTime(detail.createdAt) }}</dd></div>
-                        <div><dt>審核</dt><dd>{{ detail.reviewedBy ? `${detail.reviewedBy}（${formatDateTime(detail.reviewedAt)}）` : '還沒審' }}</dd></div>
-                    </dl>
+                    <!--
+                        順序照使用者 12-05（#1033）：回報、內容、採計、處理狀況、回覆、拓荒、這台裝置、同一件事。
+                        夠寬時兩兩一列（grid-template-areas），同一列等高、左右對齊；少了哪一格就空著，不讓後面的往前擠錯位
+                    -->
+                    <div class="dd-detail__grid">
+                        <div class="dd-detail__slot--report">
+                            <dl class="dd-detail__info">
+                                <div v-if="detail.reporterName !== null"><dt>回報者</dt><dd>{{ detail.reporterName }}（沒有綁定裝置）</dd></div>
+                                <div v-else><dt>裝置</dt><dd>{{ detail.deviceName || '未命名' }}（#{{ detail.deviceId }}）</dd></div>
+                                <div><dt>類型</dt><dd>{{ KIND_LABELS[detail.kind] ?? detail.kind }}{{ isMissedNotification(detail) ? '（漏抓的通知）' : '' }}</dd></div>
+                                <div><dt>App 版本</dt><dd>{{ detail.appVersion || '—' }}</dd></div>
+                                <div><dt>手機</dt><dd>{{ detail.deviceModel || '—' }}（Android {{ detail.androidVersion || '?' }}）</dd></div>
+                                <div><dt>送出</dt><dd>{{ formatDateTime(detail.createdAt) }}</dd></div>
+                                <div><dt>審核</dt><dd>{{ detail.reviewedBy ? `${detail.reviewedBy}（${formatDateTime(detail.reviewedAt)}）` : '還沒審' }}</dd></div>
+                            </dl>
 
-                    <section class="dd-detail__card">
-                        <h3>內容</h3>
-                        <p v-if="detail.contentPurgedAt" class="dd-detail__muted">內容已於 {{ formatDateTime(detail.contentPurgedAt) }} 清除，只留下計數。</p>
-                        <p v-else class="dd-feedback__desc">{{ detail.description }}</p>
-
-                        <div v-if="shots.length" class="dd-feedback__shots">
-                            <a v-for="shot in shots" :key="shot.position" :href="shot.url" target="_blank" rel="noopener">
-                                <img :src="shot.url" :alt="`截圖 ${shot.position + 1}`" loading="lazy" />
-                            </a>
+                            <!-- LINE、信件上的回報是後台替人建的：可以標成沒有綁定（他沒裝 App），之後裝了再綁回去。App 送的不能改 -->
+                            <section v-if="detail.source !== 'app'" class="dd-detail__card">
+                                <h3>回報者</h3>
+                                <template v-if="detail.reporterName !== null">
+                                    <p class="dd-detail__muted">
+                                        沒有綁定裝置：不算分、不進名次與獎勵；採計了就列進 App 排行榜下面的「特別感謝」（只顯示名字）。
+                                        同名（不分大小寫）算同一個人。
+                                    </p>
+                                    <form class="dd-detail__actions" @submit.prevent="saveReporterName">
+                                        <label class="dd-feedback__inline">
+                                            名稱
+                                            <input v-model="nameDraft" type="text" list="dd-feedback-reporters" :disabled="busy" :aria-invalid="!!nameProblem" />
+                                        </label>
+                                        <button type="submit" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy || !!nameProblem || nameDraft.trim() === detail.reporterName">改名</button>
+                                        <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="filterReporter(detail.reporterName)">只看他的回報</button>
+                                    </form>
+                                    <form class="dd-detail__actions" @submit.prevent="bindToDevice">
+                                        <label class="dd-feedback__inline">
+                                            他裝了 App：綁到裝置 #
+                                            <input v-model="bindDraft" type="text" inputmode="numeric" class="dd-feedback__version" placeholder="裝置 id" :disabled="busy" />
+                                        </label>
+                                        <button type="submit" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy || bindId === null">綁定</button>
+                                    </form>
+                                    <p class="dd-detail__muted">綁定後照原本的規則算分（同一個問題裡講得早的照樣拿全額）。裝置 id 在「裝置」分頁找。</p>
+                                </template>
+                                <template v-else>
+                                    <p class="dd-detail__muted">
+                                        現在掛在 {{ detail.deviceName || `#${detail.deviceId}` }} 上。如果是替沒裝 App 的人建的，改成沒有綁定：
+                                        這則就不算進這台的分數，採計了列進 App 的「特別感謝」。
+                                    </p>
+                                    <form class="dd-detail__actions" @submit.prevent="saveReporterName">
+                                        <label class="dd-feedback__inline">
+                                            他的名字
+                                            <input v-model="nameDraft" type="text" list="dd-feedback-reporters" placeholder="例如他在 LINE 上的名稱" :disabled="busy" />
+                                        </label>
+                                        <button type="submit" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy || !!nameProblem">改成沒有綁定</button>
+                                    </form>
+                                </template>
+                                <p v-if="nameDraft.trim() && nameProblem" class="dd-admin__error">{{ nameProblem }}</p>
+                                <p class="dd-detail__muted">名字會給所有 App 使用者看到，用他同意公開的稱呼。</p>
+                            </section>
                         </div>
-                        <!-- 一則就有好幾張，同一個問題更多：一鍵存下來（#601） -->
-                        <div v-if="detail.screenshots.length || detailIssue" class="dd-detail__actions">
-                            <button
-                                v-if="detail.screenshots.length"
-                                type="button"
-                                class="dd-admin__btn dd-admin__btn--ghost"
-                                :disabled="!!shotDownload.downloading.value"
-                                @click="downloadReportShots"
-                            >
-                                {{ downloadLabel(`report:${detail.id}`, detail.screenshots.length > 1 ? `下載全部截圖（${detail.screenshots.length} 張）` : '下載截圖') }}
-                            </button>
-                            <button
-                                v-if="detailIssue"
-                                type="button"
-                                class="dd-admin__btn dd-admin__btn--ghost"
-                                :disabled="!!shotDownload.downloading.value"
-                                :title="`「${detailIssue.title}」底下 ${detailIssue.reports} 則回報的截圖`"
-                                @click="downloadIssueShots(detailIssue)"
-                            >
-                                {{ downloadLabel(`issue:${detailIssue.id}`, `下載同一個問題的全部截圖（${detailIssue.reports} 則）`) }}
-                            </button>
-                        </div>
 
-                        <details v-if="detail.log">
-                            <summary>附加的除錯紀錄</summary>
-                            <pre class="dd-feedback__log">{{ detail.log }}</pre>
-                        </details>
-                    </section>
+                        <section class="dd-detail__card dd-detail__slot--content">
+                            <h3>內容</h3>
+                            <p v-if="detail.contentPurgedAt" class="dd-detail__muted">內容已於 {{ formatDateTime(detail.contentPurgedAt) }} 清除，只留下計數。</p>
+                            <p v-else class="dd-feedback__desc">{{ detail.description }}</p>
 
-                    <FeedbackMessages :key="detail.id" :report="detail" />
-
-                    <section class="dd-detail__card">
-                        <h3>採計</h3>
-                        <p class="dd-detail__muted">跟使用者選的類型無關：選 bug 的也可以採計為建議。改判會記一筆操作紀錄。</p>
-                        <p v-if="detailBountyTerritory" class="dd-detail__muted">懸賞：{{ detailBountyTerritory }}（改對象、取消在下面的賞金卡）</p>
-                        <template v-else>
-                            <BountyTargetPicker
-                                v-model:territory-id="reviewTarget.territoryId"
-                                v-model:member-id="reviewTarget.memberId"
-                                :territories="territories"
-                                :disabled="busy"
-                                none-label="不設懸賞"
-                            />
-                            <p class="dd-detail__muted">
-                                選了領地，按「採計為 bug／建議」就是懸賞（金幣基數 6），不用再按賞金；署名照送出時間最早的那位。待審、不採計不會帶領地。
-                            </p>
-                            <p v-if="reviewTargetError" class="dd-admin__error">{{ reviewTargetError }}</p>
-                        </template>
-                        <div class="dd-detail__actions">
-                            <button
-                                v-for="s in STATUSES"
-                                :key="s"
-                                type="button"
-                                class="dd-admin__btn"
-                                :class="{ 'dd-admin__btn--ghost': detail.status !== s }"
-                                :disabled="reviewDisabled(s)"
-                                @click="review(s)"
-                            >
-                                {{ STATUS_LABELS[s] }}
-                            </button>
-                        </div>
-                    </section>
-
-                    <!-- 拓荒季（api.md 29.5）：改懸賞對象、補發天數。還沒審的會一起採計，按完重抓這一則 -->
-                    <FrontierBounty :key="`bounty-${detail.id}`" :report="detail" :territories="territories" :territories-error="territoriesError" @changed="refreshDetail" />
-
-                    <section class="dd-detail__card">
-                        <h3>處理狀況</h3>
-                        <p class="dd-detail__muted">
-                            處理到哪了，跟採計分開、不影響分數。
-                            <template v-if="detail.issueId">這則掛在「{{ detailIssueTitle }}」上：改那個問題的處理狀況會一起改這則。</template>
-                        </p>
-                        <div class="dd-detail__actions">
-                            <button
-                                v-for="p in PROGRESSES"
-                                :key="p"
-                                type="button"
-                                class="dd-admin__btn"
-                                :class="{ 'dd-admin__btn--ghost': detail.progress !== p }"
-                                :disabled="busy || detail.progress === p"
-                                @click="setProgress(p)"
-                            >
-                                {{ PROGRESS_LABELS[p] }}
-                            </button>
-                        </div>
-                        <form class="dd-detail__actions" @submit.prevent="saveFixedIn">
-                            <label class="dd-feedback__inline">
-                                修在
-                                <input v-model="fixedInDraft" type="text" class="dd-feedback__version" placeholder="例如 0.7.20" :disabled="busy" :aria-invalid="fixedInBad" />
-                            </label>
-                            <button type="submit" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy || fixedInBad || fixedInDraft.trim() === (detail.fixedIn ?? '')">
-                                {{ fixedInDraft.trim() || !detail.fixedIn ? '記下版本' : '清掉版本' }}
-                            </button>
-                        </form>
-                        <p v-if="fixedInBad" class="dd-admin__error">版本號：英數開頭，只能有英數、點、加號、減號，最多 20 字</p>
-                    </section>
-
-                    <!-- LINE、信件上的回報是後台替人建的：可以標成沒有綁定（他沒裝 App），之後裝了再綁回去。App 送的不能改 -->
-                    <section v-if="detail.source !== 'app'" class="dd-detail__card">
-                        <h3>回報者</h3>
-                        <template v-if="detail.reporterName !== null">
-                            <p class="dd-detail__muted">
-                                沒有綁定裝置：不算分、不進名次與獎勵；採計了就列進 App 排行榜下面的「特別感謝」（只顯示名字）。
-                                同名（不分大小寫）算同一個人。
-                            </p>
-                            <form class="dd-detail__actions" @submit.prevent="saveReporterName">
-                                <label class="dd-feedback__inline">
-                                    名稱
-                                    <input v-model="nameDraft" type="text" list="dd-feedback-reporters" :disabled="busy" :aria-invalid="!!nameProblem" />
-                                </label>
-                                <button type="submit" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy || !!nameProblem || nameDraft.trim() === detail.reporterName">改名</button>
-                                <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="filterReporter(detail.reporterName)">只看他的回報</button>
-                            </form>
-                            <form class="dd-detail__actions" @submit.prevent="bindToDevice">
-                                <label class="dd-feedback__inline">
-                                    他裝了 App：綁到裝置 #
-                                    <input v-model="bindDraft" type="text" inputmode="numeric" class="dd-feedback__version" placeholder="裝置 id" :disabled="busy" />
-                                </label>
-                                <button type="submit" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy || bindId === null">綁定</button>
-                            </form>
-                            <p class="dd-detail__muted">綁定後照原本的規則算分（同一個問題裡講得早的照樣拿全額）。裝置 id 在「裝置」分頁找。</p>
-                        </template>
-                        <template v-else>
-                            <p class="dd-detail__muted">
-                                現在掛在 {{ detail.deviceName || `#${detail.deviceId}` }} 上。如果是替沒裝 App 的人建的，改成沒有綁定：
-                                這則就不算進這台的分數，採計了列進 App 的「特別感謝」。
-                            </p>
-                            <form class="dd-detail__actions" @submit.prevent="saveReporterName">
-                                <label class="dd-feedback__inline">
-                                    他的名字
-                                    <input v-model="nameDraft" type="text" list="dd-feedback-reporters" placeholder="例如他在 LINE 上的名稱" :disabled="busy" />
-                                </label>
-                                <button type="submit" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy || !!nameProblem">改成沒有綁定</button>
-                            </form>
-                        </template>
-                        <p v-if="nameDraft.trim() && nameProblem" class="dd-admin__error">{{ nameProblem }}</p>
-                        <p class="dd-detail__muted">名字會給所有 App 使用者看到，用他同意公開的稱呼。</p>
-                    </section>
-
-                    <section v-if="detail.reporterName === null" class="dd-detail__card">
-                        <h3>這台裝置</h3>
-                        <p class="dd-detail__muted">
-                            同一台一直送垃圾回報的話，這裡一次處理：只動還在「待審」的，已經採計的不會翻掉，一次最多 200 則。
-                            凍結是另一件事、分開按。
-                        </p>
-                        <div v-if="confirmingDevice === detail.deviceId" class="dd-detail__actions">
-                            <button type="button" class="dd-admin__btn dd-admin__btn--danger" :disabled="busy" @click="rejectDetailDevice">
-                                確定：{{ detail.deviceName || `#${detail.deviceId}` }} 的待審全部不採計
-                            </button>
-                            <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="confirmingDevice = null">取消</button>
-                        </div>
-                        <div v-else-if="confirming === 'freeze'" class="dd-detail__actions">
-                            <button type="button" class="dd-admin__btn dd-admin__btn--danger" :disabled="busy" @click="freezeDetailDevice">確定凍結 #{{ detail.deviceId }}</button>
-                            <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="confirming = null">取消</button>
-                        </div>
-                        <div v-else class="dd-detail__actions">
-                            <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="confirmingDevice = detail.deviceId">這台的待審全部不採計…</button>
-                            <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="confirming = 'freeze'">凍結這台裝置…</button>
-                        </div>
-                    </section>
-
-                    <section class="dd-detail__card">
-                        <h3>跟哪一則是同一件事？</h3>
-                        <p class="dd-detail__muted">
-                            講同一件事的回報合併在一起：最早的那則採計回報拿全額權重、之後不同的人拿一半；
-                            同一個人在同一個問題裡只算最早那一則，之後的 0 分、也不算件數（還是可以採計掛上來，看得出多少人反映）。
-                            沒合併的採計回報算 1 分。
-                        </p>
-
-                        <template v-if="detail.issueId">
-                            <p>已經合併到：<strong>{{ detailIssueTitle }}</strong></p>
-                            <div class="dd-detail__actions">
-                                <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="detachIssue">拆開（不算同一件）</button>
+                            <div v-if="shots.length" class="dd-feedback__shots">
+                                <a v-for="shot in shots" :key="shot.position" :href="shot.url" target="_blank" rel="noopener">
+                                    <img :src="shot.url" :alt="`截圖 ${shot.position + 1}`" loading="lazy" />
+                                </a>
                             </div>
-                        </template>
+                            <!-- 一則就有好幾張，同一個問題更多：一鍵存下來（#601） -->
+                            <div v-if="detail.screenshots.length || detailIssue" class="dd-detail__actions">
+                                <button
+                                    v-if="detail.screenshots.length"
+                                    type="button"
+                                    class="dd-admin__btn dd-admin__btn--ghost"
+                                    :disabled="!!shotDownload.downloading.value"
+                                    @click="downloadReportShots"
+                                >
+                                    {{ downloadLabel(`report:${detail.id}`, detail.screenshots.length > 1 ? `下載全部截圖（${detail.screenshots.length} 張）` : '下載截圖') }}
+                                </button>
+                                <button
+                                    v-if="detailIssue"
+                                    type="button"
+                                    class="dd-admin__btn dd-admin__btn--ghost"
+                                    :disabled="!!shotDownload.downloading.value"
+                                    :title="`「${detailIssue.title}」底下 ${detailIssue.reports} 則回報的截圖`"
+                                    @click="downloadIssueShots(detailIssue)"
+                                >
+                                    {{ downloadLabel(`issue:${detailIssue.id}`, `下載同一個問題的全部截圖（${detailIssue.reports} 則）`) }}
+                                </button>
+                            </div>
 
-                        <MergePicker v-else :report="detail" :issues="issues" @merged="onMerged" />
-                    </section>
+                            <details v-if="detail.log">
+                                <summary>附加的除錯紀錄</summary>
+                                <pre class="dd-feedback__log">{{ detail.log }}</pre>
+                            </details>
+                        </section>
+
+                        <section class="dd-detail__card dd-detail__slot--review">
+                            <h3>採計</h3>
+                            <p class="dd-detail__muted">跟使用者選的類型無關：選 bug 的也可以採計為建議。改判會記一筆操作紀錄。</p>
+                            <p v-if="detailBountyTerritory" class="dd-detail__muted">懸賞：{{ detailBountyTerritory }}（改對象、取消在下面的賞金卡）</p>
+                            <template v-else>
+                                <BountyTargetPicker
+                                    v-model:territory-id="reviewTarget.territoryId"
+                                    v-model:member-id="reviewTarget.memberId"
+                                    :territories="territories"
+                                    :disabled="busy"
+                                    none-label="不設懸賞"
+                                    @territory-updated="replaceTerritory"
+                                />
+                                <p class="dd-detail__muted">
+                                    選了領地，按「採計為 bug／建議」就是懸賞（金幣基數 6），不用再按賞金；署名照送出時間最早的那位。待審、不採計不會帶領地。
+                                </p>
+                                <p v-if="reviewTargetError" class="dd-admin__error">{{ reviewTargetError }}</p>
+                            </template>
+                            <div class="dd-detail__actions">
+                                <button
+                                    v-for="s in STATUSES"
+                                    :key="s"
+                                    type="button"
+                                    class="dd-admin__btn"
+                                    :class="{ 'dd-admin__btn--ghost': detail.status !== s }"
+                                    :disabled="reviewDisabled(s)"
+                                    @click="review(s)"
+                                >
+                                    {{ STATUS_LABELS[s] }}
+                                </button>
+                            </div>
+                        </section>
+
+                        <section class="dd-detail__card dd-detail__slot--progress">
+                            <h3>處理狀況</h3>
+                            <p class="dd-detail__muted">
+                                處理到哪了，跟採計分開、不影響分數。
+                                <template v-if="detail.issueId">這則掛在「{{ detailIssueTitle }}」上：改那個問題的處理狀況會一起改這則。</template>
+                            </p>
+                            <div class="dd-detail__actions">
+                                <button
+                                    v-for="p in PROGRESSES"
+                                    :key="p"
+                                    type="button"
+                                    class="dd-admin__btn"
+                                    :class="{ 'dd-admin__btn--ghost': detail.progress !== p }"
+                                    :disabled="busy || detail.progress === p"
+                                    @click="setProgress(p)"
+                                >
+                                    {{ PROGRESS_LABELS[p] }}
+                                </button>
+                            </div>
+                            <form class="dd-detail__actions" @submit.prevent="saveFixedIn">
+                                <label class="dd-feedback__inline">
+                                    修在
+                                    <input v-model="fixedInDraft" type="text" class="dd-feedback__version" placeholder="例如 0.7.20" :disabled="busy" :aria-invalid="fixedInBad" />
+                                </label>
+                                <button type="submit" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy || fixedInBad || fixedInDraft.trim() === (detail.fixedIn ?? '')">
+                                    {{ fixedInDraft.trim() || !detail.fixedIn ? '記下版本' : '清掉版本' }}
+                                </button>
+                            </form>
+                            <p v-if="fixedInBad" class="dd-admin__error">版本號：英數開頭，只能有英數、點、加號、減號，最多 20 字</p>
+                        </section>
+
+                        <FeedbackMessages :key="detail.id" class="dd-detail__slot--reply" :report="detail" />
+
+                        <!-- 拓荒季（api.md 29.5）：改懸賞對象、補發天數。還沒審的會一起採計，按完重抓這一則 -->
+                        <FrontierBounty :key="`bounty-${detail.id}`" class="dd-detail__slot--frontier" :report="detail" :territories="territories" :territories-error="territoriesError" @changed="refreshDetail" @territory-updated="replaceTerritory" />
+
+                        <section v-if="detail.reporterName === null" class="dd-detail__card dd-detail__slot--device">
+                            <h3>這台裝置</h3>
+                            <p class="dd-detail__muted">
+                                同一台一直送垃圾回報的話，這裡一次處理：只動還在「待審」的，已經採計的不會翻掉，一次最多 200 則。
+                                凍結是另一件事、分開按。
+                            </p>
+                            <div v-if="confirmingDevice === detail.deviceId" class="dd-detail__actions">
+                                <button type="button" class="dd-admin__btn dd-admin__btn--danger" :disabled="busy" @click="rejectDetailDevice">
+                                    確定：{{ detail.deviceName || `#${detail.deviceId}` }} 的待審全部不採計
+                                </button>
+                                <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="confirmingDevice = null">取消</button>
+                            </div>
+                            <div v-else-if="confirming === 'freeze'" class="dd-detail__actions">
+                                <button type="button" class="dd-admin__btn dd-admin__btn--danger" :disabled="busy" @click="freezeDetailDevice">確定凍結 #{{ detail.deviceId }}</button>
+                                <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="confirming = null">取消</button>
+                            </div>
+                            <div v-else class="dd-detail__actions">
+                                <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="confirmingDevice = detail.deviceId">這台的待審全部不採計…</button>
+                                <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="confirming = 'freeze'">凍結這台裝置…</button>
+                            </div>
+                        </section>
+
+                        <section class="dd-detail__card dd-detail__slot--merge">
+                            <h3>跟哪一則是同一件事？</h3>
+                            <p class="dd-detail__muted">
+                                講同一件事的回報合併在一起：最早的那則採計回報拿全額權重、之後不同的人拿一半；
+                                同一個人在同一個問題裡只算最早那一則，之後的 0 分、也不算件數（還是可以採計掛上來，看得出多少人反映）。
+                                沒合併的採計回報算 1 分。
+                            </p>
+
+                            <template v-if="detail.issueId">
+                                <p>已經合併到：<strong>{{ detailIssueTitle }}</strong></p>
+                                <div class="dd-detail__actions">
+                                    <button type="button" class="dd-admin__btn dd-admin__btn--ghost" :disabled="busy" @click="detachIssue">拆開（不算同一件）</button>
+                                </div>
+                            </template>
+
+                            <MergePicker v-else :report="detail" :issues="issues" @merged="onMerged" />
+                        </section>
+                    </div>
                 </template>
             </aside>
             <!-- #endregion -->
@@ -1476,6 +1518,64 @@
                 &:hover { background: var(--vp-c-default-soft); }
             }
         }
+
+        // #region [P] 詳情兩欄（#1033）
+        // 兩兩一列：同一列的兩張卡等高、上緣對齊。並排的門檻看內容區（dd-page），跟裝置頁一樣不看視窗
+        @mixin detail-two-column {
+            grid-template-columns: minmax(0, 1fr) minmax(760px, 50%);
+
+            .dd-detail__grid {
+                display: grid;
+                grid-template-areas:
+                    'report content'
+                    'review progress'
+                    'reply frontier'
+                    'device merge';
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                align-items: stretch;
+            }
+        }
+        .dd-detail__grid {
+            @include setFlex(flex-start, stretch, 16px, column);
+
+            > * { min-width: 0; }
+        }
+        .dd-detail__slot--report {
+            @include setFlex(flex-start, stretch, 16px, column);
+            grid-area: report;
+        }
+        .dd-detail__slot--content { grid-area: content; }
+        .dd-detail__slot--review { grid-area: review; }
+        .dd-detail__slot--progress { grid-area: progress; }
+        .dd-detail__slot--reply { grid-area: reply; }
+        .dd-detail__slot--frontier { grid-area: frontier; }
+        .dd-detail__slot--device { grid-area: device; }
+        .dd-detail__slot--merge { grid-area: merge; }
+        @container dd-page (width >= 1600px) {
+            .dd-devices__layout.has-detail { @include detail-two-column(); }
+        }
+        @container dd-page (960px <= width < 1600px) {
+            .dd-devices__layout.has-detail.is-two-column {
+                @include detail-two-column();
+
+                // 列表只剩約 450px：藏掉詳情裡都看得到的類型、處理、送出（第 4、6、8 欄）。
+                // 還是比欄寬就裁掉：clip 不會變成捲動容器，表頭照樣吸在內容區頂端（DashboardApp 的 .dd-table-scroll）
+                .dd-devices__table-wrap { overflow-x: clip; }
+                .dd-feedback__table :is(th, td):is(:nth-child(4), :nth-child(6), :nth-child(8)) { display: none; }
+            }
+        }
+
+        // 自動兩欄、或並排不下（詳情掉到列表底下）時，鈕沒有作用
+        &__columns {
+            padding: 4px 12px;
+            margin-left: auto;
+            font-size: var(--font-size-s);
+
+            + .dd-detail__close { margin-left: 0; }
+            @container dd-page (width < 960px) or (width >= 1600px) { display: none; }
+        }
+
+        // #endregion
 
         // 表格裡的按鈕不要把列撐高，跟同一列的輸入框一樣矮。掛在問題表底下，才蓋得過後載入的共用按鈕
         &__issues .dd-feedback__shot-btn { padding: 2px 10px; }
